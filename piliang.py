@@ -14,6 +14,8 @@ from openai import OpenAI
 AI并发数=1
 提取对象名称="Product"
 API_KEY=""
+ARK_BASE_URL="https://ark.cn-beijing.volces.com/api/v3"
+ARK_VISION_MODEL="doubao-seed-1-6-vision-250815"
 图片接收器实例=None
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 默认图生图AI提示词模板='为里面的图案生成新的提示词内容，我会放在其他ai里面去图生图，要求主体动作不能一摸一样，风格不能一摸一样，元素不能一摸一样，表情不能一摸一样,元素ai感不能太重和太科技与玄幻感，整体不能和原图相似度高于百分之30'+",并严格以json格式返回，格式参考{isViolation:False, reason:'莫奈风格的睡莲'}"
@@ -575,20 +577,27 @@ class 余额查看(QThread):
     text_printed=pyqtSignal(str)
 yuercakang=余额查看()
 def 余额查看KIMI(KIMI密钥输入框):
+    """兼容旧函数名：检查火山方舟 Doubao 视觉 API Key 是否可用。
+
+    方舟对话接口使用 Bearer API Key 鉴权；这里不再查询 KIMI 余额，
+    而是向 Doubao-Seed-1.6-vision 发送一个极小文本请求做可用性检测。
+    UI 仍复用原来的余额标签：1 表示连接可用，0- 表示不可用。
+    """
     global yuercakang
     try:
-        # 替换为你的 Moonshot API Key
-        url = "https://api.moonshot.cn/v1/users/me/balance"
-        headers = {
-            "Authorization": f"Bearer {KIMI密钥输入框}"
-        }
-        response = requests.get(url, headers=headers, timeout=10)
-        if response.status_code == 200:
-            yuercakang.text_printed.emit(f"{int(response.json()["data"]["available_balance"])}")
-        else:
-            yuercakang.text_printed.emit(f"0-")
-    except Exception as e:
-        yuercakang.text_printed.emit(f"0-")
+        api_key=str(KIMI密钥输入框 or "").strip()
+        if not api_key:
+            yuercakang.text_printed.emit("0-")
+            return
+        client=OpenAI(api_key=api_key,base_url=ARK_BASE_URL)
+        client.chat.completions.create(
+            model=ARK_VISION_MODEL,
+            messages=[{"role":"user","content":"ping"}],
+            max_tokens=1,
+        )
+        yuercakang.text_printed.emit("1")
+    except Exception:
+        yuercakang.text_printed.emit("0-")
 
 def 获取余额停用阈值():
     """API余额低于该值时自动停用；默认100，可在API Key管理中心修改。"""
@@ -2643,13 +2652,7 @@ class 图生图管理器:
         self.保存图片数=0
         self.活动任务=0
         self.KIMI密钥值=None
-        try:
-            self.KIMIclient = OpenAI(
-                api_key='sk-xzcr6oKJc9Q0bsdb9R3OyFIirWXZ9DR3insdJPzeGdOrWTYr',
-                base_url="https://api.moonshot.cn/v1",
-            )
-        except:
-            self.KIMIclient=None
+        self.KIMIclient=None
 
     def 设置KIMI密钥(self,api_key):
         api_key=str(api_key or "").strip()
@@ -2658,18 +2661,18 @@ class 图生图管理器:
         try:
             self.KIMIclient = OpenAI(
                 api_key=api_key,
-                base_url="https://api.moonshot.cn/v1",
+                base_url=ARK_BASE_URL,
             )
             self.KIMI密钥值=api_key
             return True
         except Exception as e:
-            打印输出(f"图生图AI提示词客户端初始化失败：{e}")
+            打印输出(f"Doubao视觉提示词客户端初始化失败：{e}")
             self.KIMIclient=None
             return False
 
     def 提示词生成(self,image_path):
         if self.KIMIclient is None:
-            raise Exception("KIMI客户端未初始化，请先填写有效的AI自动生成提示词密钥")
+            raise Exception("Doubao-Seed-1.6-vision客户端未初始化，请先填写有效的火山方舟API Key")
         def 等比例缩放(image_path, target_size=300):
             try:
                 with Image.open(image_path) as img:
@@ -2722,7 +2725,7 @@ class 图生图管理器:
             base64_str = base64.b64encode(image_data).decode("utf-8")
             return f"data:image/jpeg;base64,{base64_str}"
         response = self.KIMIclient.chat.completions.create(
-            model="moonshot-v1-8k-vision-preview",
+            model=ARK_VISION_MODEL,
             messages=[
                 {
                     "role": "user",
@@ -2745,7 +2748,7 @@ class 图生图管理器:
             threading.Thread(target=余额查看KIMI, args=(self.KIMI密钥值,)).start()
             return json.loads(response.choices[0].message.content)['reason']
         except Exception as e:
-            raise '提示词生成出错'
+            raise Exception('提示词生成出错')
 
     def 启动(self,任务列表,提示词,生成数量=2,自动生成提示词=False,KIMI密钥=""):
         prompt=str(提示词 or "").strip()
@@ -2760,7 +2763,7 @@ class 图生图管理器:
             raw_tasks=list(任务列表 or [])
             if 自动生成提示词:
                 if not self.设置KIMI密钥(KIMI密钥):
-                    return False,"请先填写有效的AI自动生成提示词密钥"
+                    return False,"请先填写有效的火山方舟 API Key"
             if not 自动生成提示词 and not prompt and not any(str(item.get("prompt","") or "").strip() for item in raw_tasks):
                 return False,"提示词不能为空"
             API管理器.refresh_from_db()
@@ -4280,10 +4283,10 @@ class MainWindow(QWidget):
 
 
 
-        self.图生图AI自动生成提示词 = QCheckBox("自动生成提示词|余额（0）")
+        self.图生图AI自动生成提示词 = QCheckBox("自动生成提示词|方舟检测（0）")
         self.图生图AI自动生成提示词.setObjectName("CutoutOptionCheck")
         self.图生图AI自动生成提示词输入 = QLineEdit(self)
-        self.图生图AI自动生成提示词输入.setPlaceholderText("KIMI API Key")
+        self.图生图AI自动生成提示词输入.setPlaceholderText("火山方舟 API Key")
         self.图生图AI自动生成提示词输入.setText(读取配置("img2img_auto_prompt_key","") or "")
         self.图生图AI自动生成提示词输入.textChanged.connect(
             lambda text:保存配置("img2img_auto_prompt_key",text)
@@ -4553,7 +4556,7 @@ class MainWindow(QWidget):
 
         def yegxtst(aaa):
             # 修改复选框文本
-            self.图生图AI自动生成提示词.setText(f"自动生成提示词|余额（{aaa}）")
+            self.图生图AI自动生成提示词.setText(f"自动生成提示词|方舟检测（{aaa}）")
         yuercakang.text_printed.connect(yegxtst)
 
     def qiehhgnyem(self,index):
@@ -5522,7 +5525,7 @@ class MainWindow(QWidget):
 
         def kimiqwgwjm():
             try:
-                QDesktopServices.openUrl(QUrl("https://platform.kimi.com/console/pay"))
+                QDesktopServices.openUrl(QUrl("https://console.volcengine.com/ark/region:cn-beijing/apiKey"))
             except Exception as e:
                 QMessageBox.warning(self, "打开失败", f"无法打开网站：{e}")
         dkkimigw.clicked.connect(kimiqwgwjm)
